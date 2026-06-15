@@ -1,5 +1,12 @@
+import {
+	decodeJwtEmail,
+	escapeRegex,
+	PrivacyMasker,
+	type PrivacyMaskerOptions,
+} from '@/agent/privacyMasker'
 import { initPageController } from '@/agent/RemotePageController.content'
 import { isDomainAllowed } from '@/agent/security'
+import type { AdvancedConfig } from '@/agent/useAgent'
 
 // import { DEMO_CONFIG } from '@/agent/constants'
 
@@ -12,6 +19,7 @@ export default defineContentScript({
 	main() {
 		console.debug(`${DEBUG_PREFIX} Loaded on ${window.location.href}`)
 		initPageController()
+		initPrivacyMasker()
 
 		// Migrate legacy storage key to new brand name
 		chrome.storage.local.get('PageAgentExtUserAuthToken').then((legacy) => {
@@ -78,6 +86,69 @@ export default defineContentScript({
 		})
 	},
 })
+
+function buildPrivacyMasker(
+	token: string | undefined,
+	cfg: AdvancedConfig | undefined,
+	hostname: string
+) {
+	if (!cfg?.enablePrivacyMasking) return null
+	const isSupabaseDomain = /supabase\.(co|com)$/i.test(hostname) || hostname.includes('supabase')
+	const patterns: { regex: RegExp }[] = [
+		// Supabase project ref in URLs: 20-char lowercase alphanum immediately before .supabase.co
+		{ regex: /\b[a-z0-9]{20}(?=\.supabase\.co)\b/g },
+	]
+	if (isSupabaseDomain) {
+		// Bare project ID/Reference shown on Supabase dashboard pages
+		patterns.push({ regex: /\b[a-z0-9]{20}\b/g })
+		// Mask any email address shown on Supabase pages (token may not contain it)
+		patterns.push({ regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi })
+	}
+	const email = token ? decodeJwtEmail(token) : null
+	if (email) {
+		patterns.push({ regex: new RegExp(escapeRegex(email), 'gi') })
+	}
+	const options: PrivacyMaskerOptions = { allowBareProjectRef: isSupabaseDomain }
+	return new PrivacyMasker(patterns, options)
+}
+
+function initPrivacyMasker() {
+	chrome.storage.local
+		.get(['SupaAgentMgmtToken', 'advancedConfig'])
+		.then(({ SupaAgentMgmtToken, advancedConfig }) => {
+			const cfg = advancedConfig as AdvancedConfig | undefined
+			if (!cfg?.enablePrivacyMasking) {
+				console.debug(`${DEBUG_PREFIX} Privacy masking not enabled in advanced config`)
+				return
+			}
+
+			const email = (SupaAgentMgmtToken as string | undefined)
+				? decodeJwtEmail(SupaAgentMgmtToken as string)
+				: null
+			console.debug(
+				`${DEBUG_PREFIX} Starting privacy masker (email=${email ?? 'none'}, projectRef)`
+			)
+
+			let masker = buildPrivacyMasker(
+				SupaAgentMgmtToken as string | undefined,
+				cfg,
+				window.location.hostname
+			)
+			masker?.start()
+
+			// Re-build if token changes (e.g. user logs in after page load)
+			chrome.storage.local.onChanged.addListener((changes) => {
+				if (!('SupaAgentMgmtToken' in changes)) return
+				masker?.stop()
+				masker = buildPrivacyMasker(
+					changes.SupaAgentMgmtToken?.newValue as string | undefined,
+					cfg,
+					window.location.hostname
+				)
+				masker?.start()
+			})
+		})
+}
 
 async function exposeAgentToPage() {
 	const { MultiPageAgent } = await import('@/agent/MultiPageAgent')

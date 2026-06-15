@@ -81,7 +81,9 @@ export default defineConfig({
 		description: '__MSG_extDescription__',
 		homepage_url: 'https://github.com/JesseVent/supa-agent',
 		permissions: ['tabs', 'tabGroups', 'sidePanel', 'storage', 'identity'],
-		optional_host_permissions: ['<all_urls>'],
+		// Required (not optional) so the content script is injected on every page,
+		// which is needed both for agent control and for the always-on privacy masker.
+		host_permissions: ['<all_urls>'],
 		icons: {
 			64: 'assets/supa-agent-64.png',
 		},

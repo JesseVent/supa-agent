@@ -113,6 +113,11 @@ export interface AdvancedConfig {
 	 * When true, prior conversation turns survive across reconfigures.
 	 */
 	preserveMemory?: boolean
+	/**
+	 * Blur Supabase project IDs and the signed-in user's email on all pages.
+	 * Default false (undefined = disabled). Set true to enable.
+	 */
+	enablePrivacyMasking?: boolean
 }
 
 export interface ExtConfig extends LLMConfig, AdvancedConfig {
