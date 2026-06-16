@@ -868,7 +868,7 @@ function SupabaseConnectDialog({
 					{oauthProjects ? (
 						<div className="flex flex-col gap-2">
 							<p className="text-xs text-muted-foreground">
-								Select a project to connect:
+								Select a project to connect ({oauthProjects.length} found):
 							</p>
 							{oauthProjects.map((p) => (
 								<Button
@@ -895,6 +895,11 @@ function SupabaseConnectDialog({
 										<div className="text-xs text-muted-foreground">
 											{p.ref} · {p.region}
 										</div>
+										{p.organization_name && (
+											<div className="text-xs text-muted-foreground/60">
+												{p.organization_name}
+											</div>
+										)}
 									</div>
 								</Button>
 							))}

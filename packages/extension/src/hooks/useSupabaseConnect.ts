@@ -10,6 +10,8 @@ export interface OAuthProject {
 	name: string
 	region: string
 	status: string
+	organization_id?: string
+	organization_name?: string
 }
 
 /**
@@ -111,24 +113,30 @@ export function useSupabaseConnect(opts: {
 			// List projects via MCP (account-level, no project_ref)
 			const client = new SupabaseMcpClient({ accessToken })
 			const raw = await client.callTool('list_projects', {})
-			const parsed = JSON.parse(raw) as { projects?: OAuthProject[] } | OAuthProject[]
-			const projects = Array.isArray(parsed) ? parsed : (parsed?.projects ?? [])
+			let projects: OAuthProject[] = []
+			try {
+				const parsed = JSON.parse(raw) as { projects?: OAuthProject[] } | OAuthProject[]
+				projects = Array.isArray(parsed) ? parsed : (parsed?.projects ?? [])
+			} catch {
+				throw new Error(
+					'Could not read the project list from Supabase. Check your connection and try again.'
+				)
+			}
 
 			if (projects.length === 0) {
-				throw new Error('No Supabase projects found in this account.')
+				throw new Error(
+					'No Supabase projects found. Make sure you granted access to at least one project during OAuth.'
+				)
 			}
 
-			if (projects.length === 1) {
-				await applyOAuthProject(projects[0], accessToken)
-			} else {
-				setOauthProjects(projects)
-			}
+			// Always show the picker so the user explicitly confirms which project is in scope
+			setOauthProjects(projects)
 		} catch (err) {
 			setCreateError(err instanceof Error ? err.message : 'OAuth connection failed')
 		} finally {
 			setIsOAuthConnecting(false)
 		}
-	}, [getStoredToken, applyOAuthProject])
+	}, [getStoredToken])
 
 	const prefillFromEnv = useCallback(() => {
 		setCreateError('No .env prefill configured for the extension — paste values manually.')
