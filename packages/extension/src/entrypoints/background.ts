@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { handlePageControlMessage } from '@/agent/RemotePageController.background'
 import { handleTabControlMessage, setupTabEventsPort } from '@/agent/TabsController.background'
 import {
