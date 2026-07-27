@@ -124,6 +124,9 @@ export default defineBackground(() => {
 			loadRecordingSettings()
 				.then((settings) => handleRecordingStart(message, settings))
 				.then(sendResponse)
+				.catch((err) =>
+					sendResponse({ error: err instanceof Error ? err.message : String(err) })
+				)
 			return true
 		} else if (message.type === 'RECORDING_CHANGE') {
 			// sender.tab.id is the source tab; fall back to message.tabId for tests.
@@ -144,6 +147,9 @@ export default defineBackground(() => {
 					)
 				)
 				.then(sendResponse)
+				.catch((err) =>
+					sendResponse({ error: err instanceof Error ? err.message : String(err) })
+				)
 			return true
 		} else if (message.type === 'RECORDING_STOP') {
 			chrome.tabs
@@ -154,6 +160,9 @@ export default defineBackground(() => {
 					return { ok: true as const }
 				})
 				.then(sendResponse)
+				.catch((err) =>
+					sendResponse({ error: err instanceof Error ? err.message : String(err) })
+				)
 			return true
 		} else {
 			sendResponse({ error: 'Unknown message type' })
