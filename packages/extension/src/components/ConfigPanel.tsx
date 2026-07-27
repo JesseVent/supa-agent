@@ -90,6 +90,15 @@ export function ConfigPanel({ config, mcpStatus, mcpError, onSave, onClose }: Co
 	const [showApiKey, setShowApiKey] = useState(false)
 	const [theme, setTheme] = useState(config?.theme ?? 'system')
 	const [preserveMemory, setPreserveMemory] = useState(config?.preserveMemory ?? false)
+	const [recordingMinIntervalMs, setRecordingMinIntervalMs] = useState(
+		config?.recordingMinIntervalMs ?? 2500
+	)
+	const [recordingFrameQuality, setRecordingFrameQuality] = useState<'low' | 'standard'>(
+		config?.recordingFrameQuality ?? 'standard'
+	)
+	const [recordingVisionDetail, setRecordingVisionDetail] = useState<'low' | 'auto' | 'high'>(
+		config?.recordingVisionDetail ?? 'auto'
+	)
 
 	const [prevConfig, setPrevConfig] = useState(config)
 	if (prevConfig !== config) {
@@ -116,6 +125,9 @@ export function ConfigPanel({ config, mcpStatus, mcpError, onSave, onClose }: Co
 		setTraceSupabaseAnonKey(config?.traceSupabaseAnonKey ?? '')
 		setTheme(config?.theme ?? 'system')
 		setPreserveMemory(config?.preserveMemory ?? false)
+		setRecordingMinIntervalMs(config?.recordingMinIntervalMs ?? 2500)
+		setRecordingFrameQuality(config?.recordingFrameQuality ?? 'standard')
+		setRecordingVisionDetail(config?.recordingVisionDetail ?? 'auto')
 	}
 
 	// Poll for user auth token every second until found
@@ -181,6 +193,9 @@ export function ConfigPanel({ config, mcpStatus, mcpError, onSave, onClose }: Co
 				traceSupabaseAnonKey: traceSupabaseAnonKey || undefined,
 				theme,
 				preserveMemory,
+				recordingMinIntervalMs: recordingMinIntervalMs || undefined,
+				recordingFrameQuality,
+				recordingVisionDetail,
 			})
 		} finally {
 			setSaving(false)
@@ -669,6 +684,69 @@ export function ConfigPanel({ config, mcpStatus, mcpError, onSave, onClose }: Co
 								and agent-trace-token function installed on that project.
 							</p>
 						)}
+					</div>
+
+					<div className="flex flex-col gap-1.5 pt-2 border-t border-border/50">
+						<span className="text-xs font-medium text-muted-foreground">Recording</span>
+						<p className="text-[10px] text-amber-500 leading-relaxed">
+							Recording sends full tab screenshots to your configured LLM provider (
+							{baseURL}). Existing privacy masking does not apply to screenshots.
+						</p>
+						<label
+							htmlFor="recording-min-interval"
+							className="text-[10px] text-muted-foreground mt-1"
+						>
+							Min interval between captures (ms)
+						</label>
+						<Input
+							id="recording-min-interval"
+							type="number"
+							min={500}
+							max={60000}
+							step={500}
+							value={recordingMinIntervalMs}
+							onChange={(e) =>
+								setRecordingMinIntervalMs(
+									e.target.value ? Number(e.target.value) : 2500
+								)
+							}
+							className="text-xs h-8 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]"
+						/>
+						<label
+							htmlFor="recording-frame-quality"
+							className="text-[10px] text-muted-foreground mt-1"
+						>
+							Frame quality
+						</label>
+						<select
+							id="recording-frame-quality"
+							value={recordingFrameQuality}
+							onChange={(e) =>
+								setRecordingFrameQuality(e.target.value as 'low' | 'standard')
+							}
+							className="h-8 text-xs rounded-md border border-input bg-background px-2 cursor-pointer"
+						>
+							<option value="low">Low (jpeg/40, cheaper)</option>
+							<option value="standard">Standard (jpeg/70)</option>
+						</select>
+						<label
+							htmlFor="recording-vision-detail"
+							className="text-[10px] text-muted-foreground mt-1"
+						>
+							Vision detail
+						</label>
+						<select
+							id="recording-vision-detail"
+							value={recordingVisionDetail}
+							onChange={(e) =>
+								setRecordingVisionDetail(e.target.value as 'low' | 'auto' | 'high')
+							}
+							className="h-8 text-xs rounded-md border border-input bg-background px-2 cursor-pointer"
+						>
+							<option value="low">Low</option>
+							<option value="auto">Auto</option>
+							<option value="high">High (more tokens)</option>
+						</select>
 					</div>
 				</>
 			)}

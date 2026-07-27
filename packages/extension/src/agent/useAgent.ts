@@ -118,6 +118,12 @@ export interface AdvancedConfig {
 	 * Default false (undefined = disabled). Set true to enable.
 	 */
 	enablePrivacyMasking?: boolean
+	/** Minimum ms between captures during recording (default 2500). */
+	recordingMinIntervalMs?: number
+	/** JPEG quality for recording captures (default 'standard'). */
+	recordingFrameQuality?: 'low' | 'standard'
+	/** Vision image_url detail (default 'auto'). */
+	recordingVisionDetail?: 'low' | 'auto' | 'high'
 }
 
 export interface ExtConfig extends LLMConfig, AdvancedConfig {
@@ -478,6 +484,9 @@ export function useAgent(): UseAgentResult {
 			traceSupabaseAnonKey,
 			theme,
 			preserveMemory,
+			recordingMinIntervalMs,
+			recordingFrameQuality,
+			recordingVisionDetail,
 			...llmConfig
 		}: ExtConfig) => {
 			// Clear conversation when config changes unless user asked to preserve memory
@@ -511,6 +520,9 @@ export function useAgent(): UseAgentResult {
 				traceSupabaseAnonKey,
 				theme,
 				preserveMemory,
+				recordingMinIntervalMs,
+				recordingFrameQuality,
+				recordingVisionDetail,
 			}
 			await chrome.storage.local.set({ advancedConfig })
 			setConfig({ ...llmConfig, ...advancedConfig, language })
