@@ -1,4 +1,4 @@
-import { History, Moon, Send, Settings, Square, Sun } from 'lucide-react'
+import { Circle, History, Moon, Send, Settings, Square, Sun } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ConfigPanel } from '@/components/ConfigPanel'
@@ -6,6 +6,7 @@ import { ActivityCard, EventCard } from '@/components/cards'
 import { HistoryDetail } from '@/components/HistoryDetail'
 import { HistoryList } from '@/components/HistoryList'
 import { EmptyState, HeaderStatus, MotionOverlay } from '@/components/misc'
+import { Recording } from '@/components/Recording'
 import { Button } from '@/components/ui/button'
 import {
 	InputGroup,
@@ -14,6 +15,8 @@ import {
 	InputGroupTextarea,
 } from '@/components/ui/input-group'
 import { saveSession } from '@/lib/db'
+import { cn } from '@/lib/utils'
+import { useRecording } from '@/recording/useRecording'
 
 import { useAgent } from '../../agent/useAgent'
 
@@ -45,6 +48,8 @@ export default function App() {
 		resetView,
 		effectiveTheme,
 	} = useAgent()
+
+	const recording = useRecording()
 
 	// Sync DOM class whenever effective theme changes
 	useEffect(() => {
@@ -84,6 +89,23 @@ export default function App() {
 			}).catch((err) => console.error('[SidePanel] Failed to save session:', err))
 		}
 	}, [status, history, currentTask])
+
+	// Prefill the chat input when a recording session finishes.
+	useEffect(() => {
+		if (!recording.finalSummary) return
+		const summary = recording.finalSummary
+		const lines = summary.narrations
+			.filter((n) => n.text)
+			.map((n, i) => {
+				const total = Math.max(0, Math.floor((n.timestamp - summary.startedAt) / 1000))
+				const mm = String(Math.floor(total / 60)).padStart(2, '0')
+				const ss = String(total % 60).padStart(2, '0')
+				return `${i + 1}. [${mm}:${ss}] ${n.text}`
+			})
+			.join('\n')
+		if (lines.length === 0) return
+		setInputValue(`I just recorded the following in my browser:\n\n${lines}\n\nNow help me: `)
+	}, [recording.finalSummary])
 
 	// Auto-scroll to bottom on new events
 	useEffect(() => {
@@ -245,6 +267,32 @@ export default function App() {
 					<Button
 						variant="ghost"
 						size="icon-sm"
+						onClick={() => {
+							if (recording.isRecording) {
+								void recording.stop()
+							} else {
+								void chrome.tabs
+									.query({ active: true, currentWindow: true })
+									.then((tabs) => {
+										const tabId = tabs[0]?.id
+										if (typeof tabId === 'number') return recording.start(tabId)
+										return undefined
+									})
+							}
+						}}
+						className={cn('cursor-pointer', recording.isRecording && 'text-red-500')}
+						aria-label={recording.isRecording ? 'Stop recording' : 'Start recording'}
+						title={recording.isRecording ? 'Stop recording' : 'Start recording'}
+					>
+						{recording.isRecording ? (
+							<Square className="size-3 animate-pulse" />
+						) : (
+							<Circle className="size-3" />
+						)}
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon-sm"
 						onClick={() => setView({ name: 'history' })}
 						className="cursor-pointer"
 						aria-label="History"
@@ -277,6 +325,13 @@ export default function App() {
 							{currentTask}
 						</div>
 					</div>
+				)}
+
+				{recording.isRecording && (
+					<Recording
+						narrations={recording.narrations}
+						startedAt={recording.narrations[0]?.timestamp ?? Date.now()}
+					/>
 				)}
 
 				{/* History */}
