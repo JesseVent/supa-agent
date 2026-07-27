@@ -98,7 +98,6 @@ export class SupabaseMcpClient {
 				}
 			}
 
-			// Some MCP endpoints return 200 with an error body containing auth failures
 			if (!res.ok) {
 				const body = await res.text().catch(() => '')
 				if (body.includes('JWT failed verification')) {
@@ -106,7 +105,13 @@ export class SupabaseMcpClient {
 						'JWT failed verification — the OAuth token is invalid. Disconnect and reconnect in Settings.'
 					)
 				}
-				throw new Error(`MCP HTTP error (${res.status}): ${this._sanitizeBody(body)}`)
+				// The MCP SDK handles HTTP errors (like 405 Method Not Allowed) internally.
+				// We must reconstruct a new Response since we consumed the body.
+				return new Response(body, {
+					status: res.status,
+					statusText: res.statusText,
+					headers: res.headers,
+				})
 			}
 
 			return res
