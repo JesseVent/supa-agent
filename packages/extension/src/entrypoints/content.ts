@@ -7,10 +7,21 @@ import {
 import { initPageController } from '@/agent/RemotePageController.content'
 import { isDomainAllowed } from '@/agent/security'
 import type { AdvancedConfig } from '@/agent/useAgent'
+import { initRecordingWatcher } from '@/recording/ChangeWatcher.content'
 
 // import { DEMO_CONFIG } from '@/agent/constants'
 
 const DEBUG_PREFIX = '[Content]'
+
+// Origins allowed to request credentials from this extension.
+// This is defence-in-depth: the extension only holds Management API tokens
+// (no service role keys), and only responds to known devtool origins.
+const TRUSTED_DEVTOOL_ORIGINS = new Set([
+	'https://supabasehire.me',
+	'http://localhost:3000',
+	'http://localhost:3001',
+	'http://127.0.0.1:3000',
+])
 
 export default defineContentScript({
 	matches: ['<all_urls>'],
@@ -20,6 +31,8 @@ export default defineContentScript({
 		console.debug(`${DEBUG_PREFIX} Loaded on ${window.location.href}`)
 		initPageController()
 		initPrivacyMasker()
+		initDevtoolCredentialBridge()
+		initRecordingWatcher()
 
 		// Migrate legacy storage key to new brand name
 		chrome.storage.local.get('PageAgentExtUserAuthToken').then((legacy) => {
@@ -148,6 +161,112 @@ function initPrivacyMasker() {
 				masker?.start()
 			})
 		})
+}
+
+// ── Devtool credential bridge ─────────────────────────────────────────────────
+// Responds to credential requests from trusted devtool origins. Runs on every
+// page load regardless of agent auth-token pairing — the origin whitelist is the
+// only gate here, since we only expose Management API tokens (no service role keys).
+
+function initDevtoolCredentialBridge() {
+	window.addEventListener('message', async (e) => {
+		if (e.source !== window) return
+		if (e.origin !== window.location.origin) return
+		if (!TRUSTED_DEVTOOL_ORIGINS.has(e.origin)) return
+
+		const data = e.data
+		if (typeof data !== 'object' || data === null) return
+		if (data.channel !== 'SUPA_DEVTOOL_EXT_REQUEST') return
+		if (typeof data.id !== 'number') return
+
+		const { action, id } = data
+
+		if (action === 'ping') {
+			window.postMessage(
+				{ channel: 'SUPA_DEVTOOL_EXT_RESPONSE', id, payload: { pong: true } },
+				e.origin
+			)
+			return
+		}
+
+		if (action === 'get_credentials') {
+			try {
+				const result = await chrome.runtime.sendMessage({ type: 'GET_CREDENTIALS' })
+				window.postMessage(
+					{ channel: 'SUPA_DEVTOOL_EXT_RESPONSE', id, payload: result },
+					e.origin
+				)
+			} catch {
+				window.postMessage(
+					{ channel: 'SUPA_DEVTOOL_EXT_RESPONSE', id, payload: null },
+					e.origin
+				)
+			}
+			return
+		}
+
+		if (action === 'proxy_request') {
+			const respond = (payload: unknown) =>
+				window.postMessage({ channel: 'SUPA_DEVTOOL_EXT_RESPONSE', id, payload }, e.origin)
+
+			const {
+				url,
+				method = 'GET',
+				body,
+				credential,
+			} = (data.payload ?? {}) as {
+				url?: string
+				method?: string
+				body?: unknown
+				credential?: string
+			}
+
+			const stored = await chrome.storage.local.get(['SupaAgentMgmtToken', 'advancedConfig'])
+			const mgmtToken = stored.SupaAgentMgmtToken as string | undefined
+			const cfg = stored.advancedConfig as Record<string, unknown> | undefined
+			const projectRef = cfg?.supabaseMcpProjectRef as string | undefined
+			const anonKey = cfg?.traceSupabaseAnonKey as string | undefined
+
+			// SSRF guard — only allow the Supabase Management API and this project's URL
+			const projectUrl = projectRef ? `https://${projectRef}.supabase.co` : null
+			const allowedOrigins = ['https://api.supabase.com', projectUrl].filter(
+				Boolean
+			) as string[]
+			if (!url || !allowedOrigins.some((o) => url.startsWith(o))) {
+				respond({ error: 'URL not in allowlist' })
+				return
+			}
+
+			const token =
+				credential === 'access_token'
+					? mgmtToken
+					: credential === 'anon_key'
+						? anonKey
+						: undefined
+
+			if (!token) {
+				respond({ error: `No credential available for type: ${credential}` })
+				return
+			}
+
+			try {
+				const isMgmt = url.startsWith('https://api.supabase.com')
+				const resp = await fetch(url, {
+					method,
+					headers: {
+						Authorization: `Bearer ${token}`,
+						'Content-Type': 'application/json',
+						...(isMgmt ? {} : { apikey: anonKey ?? '' }),
+					},
+					body: body != null ? JSON.stringify(body) : undefined,
+				})
+				const responseBody = await resp.json().catch(() => resp.text())
+				respond({ status: resp.status, body: responseBody })
+			} catch (err) {
+				respond({ error: String(err) })
+			}
+		}
+	})
 }
 
 async function exposeAgentToPage() {
