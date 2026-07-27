@@ -10,16 +10,48 @@ import {
 	refreshAccessToken,
 	registerDynamicClient,
 } from '@/oauth/supabaseOAuth'
+import {
+	cleanupStaleRecordingSessions,
+	handleRecordingChange,
+	handleRecordingStart,
+	handleRecordingStop,
+} from '@/recording/orchestrator'
+import type { RecordingSettings } from '@/recording/types'
 
 const MGMT_TOKEN_KEY = 'SupaAgentMgmtToken'
 const MGMT_REFRESH_KEY = 'SupaAgentMgmtRefreshToken'
 const MGMT_CLIENT_ID_KEY = 'SupaAgentMgmtClientIdV4'
 const MGMT_CLIENT_SECRET_KEY = 'SupaAgentMgmtClientSecretV4'
 
+async function loadRecordingSettings(): Promise<RecordingSettings> {
+	const { advancedConfig } = await chrome.storage.local.get('advancedConfig')
+	const cfg = (advancedConfig ?? {}) as Record<string, unknown>
+	return {
+		recordingMinIntervalMs:
+			typeof cfg.recordingMinIntervalMs === 'number' ? cfg.recordingMinIntervalMs : 2500,
+		recordingFrameQuality:
+			cfg.recordingFrameQuality === 'low' || cfg.recordingFrameQuality === 'standard'
+				? cfg.recordingFrameQuality
+				: 'standard',
+		recordingVisionDetail:
+			cfg.recordingVisionDetail === 'low' ||
+			cfg.recordingVisionDetail === 'high' ||
+			cfg.recordingVisionDetail === 'auto'
+				? cfg.recordingVisionDetail
+				: 'auto',
+	}
+}
+
 export default defineBackground(() => {
 	// tab change events
 
 	setupTabEventsPort()
+
+	// Clean up any recording sessions orphaned by a previous SW eviction.
+	// We don't resume recordings across evictions — clear stale state on startup.
+	cleanupStaleRecordingSessions().catch((err) => {
+		console.warn('[SupaAgent background] cleanupStaleRecordingSessions failed:', err?.message)
+	})
 
 	// generate user auth token (migrate legacy key on first run)
 
@@ -49,6 +81,9 @@ export default defineBackground(() => {
 			return true
 		} else if (message.type === 'MGMT_DISCONNECT') {
 			handleDisconnect().then(sendResponse)
+			return true
+		} else if (message.type === 'GET_CREDENTIALS') {
+			handleGetCredentials().then(sendResponse)
 			return true
 		} else if (message.type === 'AGENT_EVENT') {
 			// Forward side-panel agent events to the tab the agent is running on.
@@ -85,6 +120,33 @@ export default defineBackground(() => {
 			})
 			// No async response needed — return undefined
 			return
+		} else if (message.type === 'RECORDING_START') {
+			loadRecordingSettings()
+				.then((settings) => handleRecordingStart(message, settings))
+				.then(sendResponse)
+			return true
+		} else if (message.type === 'RECORDING_CHANGE') {
+			// sender.tab.id is the source tab; fall back to message.tabId for tests.
+			const tabId = sender.tab?.id ?? message.tabId
+			loadRecordingSettings()
+				.then((settings) =>
+					handleRecordingChange(
+						{ type: 'RECORDING_CHANGE', tabId, payload: message.payload },
+						settings
+					)
+				)
+				.then(sendResponse)
+			return true
+		} else if (message.type === 'RECORDING_STOP') {
+			chrome.tabs
+				.query({ active: true, currentWindow: true })
+				.then((tabs) => {
+					const tabId = tabs[0]?.id
+					if (typeof tabId === 'number') return handleRecordingStop(tabId)
+					return { ok: true as const }
+				})
+				.then(sendResponse)
+			return true
 		} else {
 			sendResponse({ error: 'Unknown message type' })
 			return
@@ -252,4 +314,27 @@ async function handleRefreshToken(): Promise<{ token?: string; error?: string }>
 async function handleDisconnect(): Promise<{ ok: true }> {
 	await chrome.storage.local.remove([MGMT_TOKEN_KEY, MGMT_REFRESH_KEY])
 	return { ok: true }
+}
+
+// ── Devtool credential vault ──────────────────────────────────────────────────
+
+async function handleGetCredentials() {
+	const stored = await chrome.storage.local.get([
+		MGMT_TOKEN_KEY,
+		MGMT_REFRESH_KEY,
+		MGMT_CLIENT_ID_KEY,
+		MGMT_CLIENT_SECRET_KEY,
+		'advancedConfig',
+	])
+	const cfg = stored.advancedConfig as Record<string, unknown> | undefined
+	const projectRef = (cfg?.supabaseMcpProjectRef as string | undefined) ?? null
+	return {
+		accessToken: (stored[MGMT_TOKEN_KEY] as string | undefined) ?? null,
+		refreshToken: (stored[MGMT_REFRESH_KEY] as string | undefined) ?? null,
+		clientId: (stored[MGMT_CLIENT_ID_KEY] as string | undefined) ?? null,
+		clientSecret: (stored[MGMT_CLIENT_SECRET_KEY] as string | undefined) ?? null,
+		projectRef,
+		anonKey: (cfg?.traceSupabaseAnonKey as string | undefined) ?? null,
+		supabaseUrl: projectRef ? `https://${projectRef}.supabase.co` : null,
+	}
 }
