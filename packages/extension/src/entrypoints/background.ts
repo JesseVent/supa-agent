@@ -93,7 +93,6 @@ export default defineBackground(() => {
 				const targetTabId = result.currentTabId as number | undefined
 				if (targetTabId) {
 					chrome.tabs.sendMessage(targetTabId, message).catch((err) => {
-						// biome-ignore lint/suspicious/noConsole: Debug log for trace bridge
 						console.warn(
 							'[SupaAgent background] AGENT_EVENT send to tab',
 							targetTabId,
@@ -106,7 +105,6 @@ export default defineBackground(() => {
 						const tab = tabs[0]
 						if (tab?.id) {
 							chrome.tabs.sendMessage(tab.id, message).catch((err) => {
-								// biome-ignore lint/suspicious/noConsole: Debug log for trace bridge
 								console.warn(
 									'[SupaAgent background] AGENT_EVENT send to active tab',
 									tab.id,

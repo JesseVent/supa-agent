@@ -509,7 +509,7 @@ export function ConfigPanel({ config, mcpStatus, mcpError, onSave, onClose }: Co
 							value={systemInstruction}
 							onChange={(e) => setSystemInstruction(e.target.value)}
 							rows={3}
-							className="text-xs rounded-md border border-input bg-background px-3 py-2 resize-y min-h-[60px]"
+							className="text-xs rounded-md border border-input bg-background px-3 py-2 resize-y min-h-15"
 						/>
 					</div>
 

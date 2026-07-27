@@ -47,14 +47,12 @@ function injectStyles() {
 
 export class PrivacyMasker {
 	private patterns: MaskPattern[]
-	private options: PrivacyMaskerOptions
 	private observer: MutationObserver | null = null
 	private pendingNodes: Node[] = []
 	private rafPending = false
 
-	constructor(patterns: MaskPattern[], options: PrivacyMaskerOptions = {}) {
+	constructor(patterns: MaskPattern[], _options: PrivacyMaskerOptions = {}) {
 		this.patterns = patterns
-		this.options = options
 	}
 
 	start() {

@@ -75,7 +75,7 @@ export function HeaderStatus({
 				type="button"
 				onClick={onHome}
 				disabled={!onHome}
-				className="text-sm font-medium truncate max-w-[160px] text-left cursor-pointer hover:text-muted-foreground transition-colors disabled:cursor-default disabled:hover:text-foreground"
+				className="text-sm font-medium truncate max-w-40 text-left cursor-pointer hover:text-muted-foreground transition-colors disabled:cursor-default disabled:hover:text-foreground"
 				title={onHome ? `${projectName || 'Disconnected'} — go home` : projectName}
 			>
 				{projectName || 'Disconnected'}
@@ -123,19 +123,19 @@ export function Logo({ className }: { className?: string }) {
  * Active border indicator — shown only while the agent is running.
  * Subtle emerald edge to indicate activity without decorative neon effects.
  */
-export function NeonGlowOverlay({ active }: { active: boolean }) {
-	if (!active) return null
+export function NeonGlowOverlay({ is_active }: { is_active: boolean }) {
+	if (!is_active) return null
 
 	return (
 		<div className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[inherit]">
 			{/* Top edge */}
-			<div className="absolute -top-px left-0 right-0 h-[2px] bg-emerald-500 animate-[neon-slide_3s_ease-in-out_infinite]" />
+			<div className="absolute -top-px left-0 right-0 h-[0.5px] bg-emerald-500 animate-[neon-slide_3s_ease-in-out_infinite]" />
 			{/* Bottom edge */}
-			<div className="absolute -bottom-px left-0 right-0 h-[2px] bg-emerald-500 animate-[neon-slide_3s_ease-in-out_infinite_reverse]" />
+			<div className="absolute -bottom-px left-0 right-0 h-[0.5px] bg-emerald-500 animate-[neon-slide_3s_ease-in-out_infinite_reverse]" />
 			{/* Left edge */}
-			<div className="absolute top-0 bottom-0 -left-px w-[2px] bg-emerald-500 animate-[neon-slide-v_3s_ease-in-out_infinite]" />
+			<div className="absolute top-0 bottom-0 -left-px w-[0.5px] bg-emerald-500 animate-[neon-slide-v_3s_ease-in-out_infinite]" />
 			{/* Right edge */}
-			<div className="absolute top-0 bottom-0 -right-px w-[2px] bg-emerald-500 animate-[neon-slide-v_3s_ease-in-out_infinite_reverse]" />
+			<div className="absolute top-0 bottom-0 -right-px w-[0.5px] bg-emerald-500 animate-[neon-slide-v_3s_ease-in-out_infinite_reverse]" />
 		</div>
 	)
 }
