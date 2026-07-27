@@ -109,11 +109,10 @@ describe('orchestrator', () => {
 		// promise, so the NARRATION_EVENT broadcast happens on a later microtask.
 		// Flush the queue before asserting — this does not alter the orchestrator's
 		// non-blocking design (back-to-back CHANGEs still don't serialize).
-		await vi.waitFor(() => {
-			expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({
-				type: 'NARRATION_EVENT',
-				payload: expect.objectContaining({ text: 'Toast appeared.', error: null }),
-			})
+		await new Promise((resolve) => setTimeout(resolve, 50))
+		expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({
+			type: 'NARRATION_EVENT',
+			payload: expect.objectContaining({ text: 'Toast appeared.', error: null }),
 		})
 	})
 
@@ -225,11 +224,10 @@ describe('orchestrator', () => {
 			{ ...DEFAULT_TEST_SETTINGS, recordingMinIntervalMs: 0 }
 		)
 
-		await vi.waitFor(() => {
-			expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({
-				type: 'NARRATION_EVENT',
-				payload: expect.objectContaining({ text: null, error: 'HTTP 503' }),
-			})
+		await new Promise((resolve) => setTimeout(resolve, 50))
+		expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({
+			type: 'NARRATION_EVENT',
+			payload: expect.objectContaining({ text: null, error: 'HTTP 503' }),
 		})
 	})
 
@@ -268,14 +266,13 @@ describe('orchestrator', () => {
 		)
 		await Promise.all([p1, p2])
 
-		await vi.waitFor(() => {
-			const texts = chromeMock.runtime.sendMessage.mock.calls
-				.map((c) => c[0])
-				.filter((m) => m.type === 'NARRATION_EVENT')
-				.map((m) => (m.payload as { text: string }).text)
-			expect(texts).toContain('first')
-			expect(texts).toContain('second')
-		})
+		await new Promise((resolve) => setTimeout(resolve, 100))
+		const texts = chromeMock.runtime.sendMessage.mock.calls
+			.map((c) => c[0])
+			.filter((m) => m.type === 'NARRATION_EVENT')
+			.map((m) => (m.payload as { text: string }).text)
+		expect(texts).toContain('first')
+		expect(texts).toContain('second')
 	})
 
 	it('RECORDING_START pins windowId and CHANGE reuses it for captureVisibleTab (#1)', async () => {
