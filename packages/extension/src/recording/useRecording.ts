@@ -7,7 +7,7 @@ export interface UseRecordingResult {
 	narrations: NarrationEntry[]
 	/** Set when RECORDING_SESSION arrives (after Stop). Cleared on next start. */
 	finalSummary: RecordingSessionSummary | null
-	start: (tabId: number) => Promise<void>
+	start: (tabId: number, windowId: number) => Promise<void>
 	stop: () => Promise<void>
 }
 
@@ -58,12 +58,20 @@ export function useRecording(): UseRecordingResult {
 		}
 	}, [])
 
-	const start = useCallback(async (tabId: number) => {
-		await chrome.runtime.sendMessage({ type: 'RECORDING_START', tabId })
+	const start = useCallback(async (tabId: number, windowId: number) => {
+		try {
+			await chrome.runtime.sendMessage({ type: 'RECORDING_START', tabId, windowId })
+		} catch (err) {
+			console.error('[useRecording] RECORDING_START failed:', err)
+		}
 	}, [])
 
 	const stop = useCallback(async () => {
-		await chrome.runtime.sendMessage({ type: 'RECORDING_STOP' })
+		try {
+			await chrome.runtime.sendMessage({ type: 'RECORDING_STOP' })
+		} catch (err) {
+			console.error('[useRecording] RECORDING_STOP failed:', err)
+		}
 	}, [])
 
 	return { isRecording, narrations, finalSummary, start, stop }

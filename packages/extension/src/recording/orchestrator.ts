@@ -14,6 +14,11 @@ import { narrate } from './visionClient'
 // in-flight fetches die with the SW anyway.
 const narrationChain = new Map<number, Promise<void>>()
 
+// Per-tab set so we only broadcast the no-llm-config error NARRATION_EVENT
+// once per session, instead of on every CHANGE while the user is still
+// configuring their provider (#3).
+const noLlmConfigNotified = new Set<number>()
+
 /** Test-only export: fixed settings for deterministic tests. */
 export const DEFAULT_TEST_SETTINGS: RecordingSettings = {
 	recordingMinIntervalMs: 2500,
@@ -45,11 +50,14 @@ async function clearSession(tabId: number): Promise<void> {
 	await chrome.storage.local.remove(sessionKey(tabId))
 }
 
-async function captureActiveTab(settings: RecordingSettings): Promise<string> {
-	const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-	// Fall back to the current window constant when the active tab has no
-	// windowId (e.g. minimised or the query returned a partial object).
-	const windowId = tab?.windowId ?? chrome.windows.WINDOW_ID_CURRENT
+/**
+ * Capture the visible tab in `windowId`. The window is pinned at RECORDING_START
+ * time — we must NOT re-query `chrome.tabs.query({currentWindow:true})` here,
+ * because `currentWindow` from the SW is whichever window last had focus, not
+ * the window being recorded. Multi-window users would otherwise get
+ * narrations of the wrong tab (#1).
+ */
+async function captureActiveTab(windowId: number, settings: RecordingSettings): Promise<string> {
 	return chrome.tabs.captureVisibleTab(
 		windowId,
 		qualityToCaptureFormat(settings.recordingFrameQuality)
@@ -70,9 +78,10 @@ export async function handleRecordingStart(
 	settings: RecordingSettings
 ): Promise<{ ok: true }> {
 	const tabId = msg.tabId
-	const initialFrame = await captureActiveTab(settings)
+	const initialFrame = await captureActiveTab(msg.windowId, settings)
 	const session: RecordingSession = {
 		tabId,
+		windowId: msg.windowId,
 		startedAt: Date.now(),
 		lastFrame: initialFrame,
 		lastCaptureTs: Date.now(),
@@ -80,6 +89,9 @@ export async function handleRecordingStart(
 	}
 	await chrome.storage.local.set({ isRecording: true })
 	await saveSession(session)
+	// Clear the per-tab no-llm-config flag so a fresh recording on the same
+	// tab can notify again if the provider is still unconfigured (#3).
+	noLlmConfigNotified.delete(tabId)
 	return { ok: true }
 }
 
@@ -97,7 +109,7 @@ export async function handleRecordingChange(
 	}
 
 	// Identify near-duplicate frames via a cheap data-URL length heuristic.
-	const afterFrame = await captureActiveTab(settings)
+	const afterFrame = await captureActiveTab(session.windowId, settings)
 	const prevLen = session.lastFrame?.length ?? 0
 	if (prevLen > 0 && Math.abs(afterFrame.length - prevLen) / prevLen < 0.003) {
 		// Near-identical frame (data-URL length within 0.3%) — skip narration but
@@ -112,6 +124,23 @@ export async function handleRecordingChange(
 	const llmStore = await chrome.storage.local.get('llmConfig')
 	const llmConfig = llmStore.llmConfig as LLMConfig | undefined
 	if (!llmConfig?.baseURL || !llmConfig?.model) {
+		// Surface the missing-config condition the first time it fires for this
+		// tab — otherwise the user records for minutes with the banner stuck at
+		// zero and no indication that narration is paused (#3). Per-tab flag
+		// prevents spamming on every CHANGE.
+		if (!noLlmConfigNotified.has(msg.tabId)) {
+			noLlmConfigNotified.add(msg.tabId)
+			void broadcastToPanel({
+				type: 'NARRATION_EVENT',
+				payload: {
+					timestamp: Date.now(),
+					text: null,
+					error: 'Recording is active but no LLM provider is configured (set Base URL and Model in Settings). Narration is paused until configured.',
+					afterFrame: '',
+					startedAt: session.startedAt,
+				},
+			})
+		}
 		return { skipped: 'no-llm-config' }
 	}
 
@@ -143,6 +172,11 @@ async function runNarration(
 		text: null,
 		error: null,
 		afterFrame,
+		// Include session-start so the panel can format relative timestamps
+		// correctly even when the user records for a while before the first
+		// change (#5). Without this the first entry shows [00:00] instead of
+		// the actual elapsed time.
+		startedAt: session.startedAt,
 	}
 	try {
 		const result = await narrate(
@@ -196,6 +230,9 @@ export async function handleRecordingStop(tabId: number): Promise<{ ok: true }> 
 	// Drop the per-tab narration chain so a fresh recording on the same tab
 	// starts clean instead of chaining onto a settled prior promise.
 	narrationChain.delete(tabId)
+	// Drop the per-tab no-llm-config flag too so the next recording starts
+	// fresh (#3).
+	noLlmConfigNotified.delete(tabId)
 	return { ok: true }
 }
 
@@ -215,4 +252,8 @@ export async function cleanupStaleRecordingSessions(): Promise<void> {
 		await chrome.storage.local.remove(keys)
 		console.debug(`[orchestrator] cleaned up ${keys.length} stale recording session(s)`)
 	}
+	// Also clear isRecording — if the SW was evicted mid-recording, the content
+	// script and panel are still keyed on this flag and would otherwise poll /
+	// display a stuck recording state forever (#2).
+	await chrome.storage.local.set({ isRecording: false })
 }

@@ -423,4 +423,6 @@ Each step is independently verifiable.
 - **Content-script observer noise.** Pages that poll or auto-refresh would
   spam CHANGE events. Mitigations: 600ms debounce, the
   `recordingMinIntervalMs` throttle, and a cheap data-URL-length
-  heuristic to skip near-duplicate captures (length diff < 2% ⇒ skip).
+  heuristic to skip near-duplicate captures (length diff < 0.3% ⇒ skip —
+  tightened from the original 2% during code review; 2% was skipping
+  meaningful small UI changes like single-character inputs and short toasts).

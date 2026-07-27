@@ -274,8 +274,15 @@ export default function App() {
 								void chrome.tabs
 									.query({ active: true, currentWindow: true })
 									.then((tabs) => {
-										const tabId = tabs[0]?.id
-										if (typeof tabId === 'number') return recording.start(tabId)
+										const tab = tabs[0]
+										const tabId = tab?.id
+										const windowId = tab?.windowId
+										if (
+											typeof tabId === 'number' &&
+											typeof windowId === 'number'
+										) {
+											return recording.start(tabId, windowId)
+										}
 										return undefined
 									})
 							}
@@ -330,7 +337,11 @@ export default function App() {
 				{recording.isRecording && (
 					<Recording
 						narrations={recording.narrations}
-						startedAt={recording.narrations[0]?.timestamp ?? Date.now()}
+						startedAt={
+							recording.narrations[0]?.startedAt ??
+							recording.narrations[0]?.timestamp ??
+							Date.now()
+						}
 					/>
 				)}
 

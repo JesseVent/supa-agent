@@ -128,6 +128,14 @@ export default defineBackground(() => {
 		} else if (message.type === 'RECORDING_CHANGE') {
 			// sender.tab.id is the source tab; fall back to message.tabId for tests.
 			const tabId = sender.tab?.id ?? message.tabId
+			// Runtime guard: the content-script payload sends `tabId: null` and the
+			// type narrows to `number | null` here; downstream handlers assume a
+			// number. If we don't have one, respond with no-session and bail rather
+			// than letting `number` lie about its type (#8).
+			if (typeof tabId !== 'number') {
+				sendResponse({ skipped: 'no-session' })
+				return
+			}
 			loadRecordingSettings()
 				.then((settings) =>
 					handleRecordingChange(

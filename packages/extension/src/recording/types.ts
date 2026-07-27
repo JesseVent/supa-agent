@@ -32,11 +32,18 @@ export interface NarrationEntry {
 	error: string | null
 	/** Data URL of the AFTER frame (small thumbnail of itself in the panel) */
 	afterFrame: string
+	/** Session-start timestamp, included so the panel can format relative times correctly. */
+	startedAt?: number
 }
 
 /** Per-tab recording session state, held in SW memory and persisted to storage */
 export interface RecordingSession {
 	tabId: number
+	/**
+	 * Window being recorded. Stored at START time so multi-window users don't
+	 * capture the wrong tab when `currentWindow` from the SW drifts (#1).
+	 */
+	windowId: number
 	startedAt: number
 	/** Data URL of the most recent AFTER capture; becomes the next BEFORE. Null before first capture. */
 	lastFrame: string | null
@@ -55,7 +62,7 @@ export interface RecordingSessionSummary {
 // ── Wire messages ───────────────────────────────────────────────────────────
 
 export type RecordingMessage =
-	| { type: 'RECORDING_START'; tabId: number }
+	| { type: 'RECORDING_START'; tabId: number; windowId: number }
 	| { type: 'RECORDING_STOP' }
 	| {
 			type: 'RECORDING_CHANGE'

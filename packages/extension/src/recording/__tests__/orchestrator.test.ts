@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+	cleanupStaleRecordingSessions,
 	DEFAULT_TEST_SETTINGS,
 	handleRecordingChange,
 	handleRecordingStart,
@@ -23,7 +24,10 @@ const ctx: ChangeContext = {
 function mockChrome() {
 	const store: Record<string, unknown> = {}
 	const local = {
-		get: vi.fn(async (keys: string | string[]) => {
+		get: vi.fn(async (keys: string | string[] | null) => {
+			// null means "get all keys" (chrome.storage.local.get(null)) — used by
+			// cleanupStaleRecordingSessions to scan for recordingSession_* keys.
+			if (keys === null) return { ...store }
 			const arr = Array.isArray(keys) ? keys : [keys]
 			const out: Record<string, unknown> = {}
 			for (const k of arr) if (k in store) out[k] = store[k]
@@ -65,7 +69,10 @@ describe('orchestrator', () => {
 
 	it('RECORDING_START flips isRecording, captures initial frame, persists session', async () => {
 		const chromeMock = mockChrome()
-		await handleRecordingStart({ type: 'RECORDING_START', tabId: 7 }, DEFAULT_TEST_SETTINGS)
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 7, windowId: 7 },
+			DEFAULT_TEST_SETTINGS
+		)
 
 		expect(chromeMock.local.set).toHaveBeenCalledWith({ isRecording: true })
 		expect(chromeMock.tabs.captureVisibleTab).toHaveBeenCalled()
@@ -85,7 +92,10 @@ describe('orchestrator', () => {
 			.mockResolvedValueOnce('data:image/jpeg;base64,BEFOREFRAME')
 			.mockResolvedValue('data:image/jpeg;base64,AFTERFRAME')
 		chromeMock.store.llmConfig = { baseURL: 'https://api/v1', model: 'm' }
-		await handleRecordingStart({ type: 'RECORDING_START', tabId: 7 }, DEFAULT_TEST_SETTINGS)
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 7, windowId: 7 },
+			DEFAULT_TEST_SETTINGS
+		)
 
 		// Disable throttling for this test so the immediate CHANGE reaches
 		// runNarration. The throttle path is exercised by the test below.
@@ -109,7 +119,10 @@ describe('orchestrator', () => {
 
 	it('RECORDING_CHANGE throttles when called within minInterval', async () => {
 		const chromeMock = mockChrome()
-		await handleRecordingStart({ type: 'RECORDING_START', tabId: 7 }, DEFAULT_TEST_SETTINGS)
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 7, windowId: 7 },
+			DEFAULT_TEST_SETTINGS
+		)
 
 		// Immediately call CHANGE — should be throttled.
 		const result = await handleRecordingChange(
@@ -123,7 +136,10 @@ describe('orchestrator', () => {
 
 	it('RECORDING_STOP broadcasts the session summary and clears state', async () => {
 		const chromeMock = mockChrome()
-		await handleRecordingStart({ type: 'RECORDING_START', tabId: 7 }, DEFAULT_TEST_SETTINGS)
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 7, windowId: 7 },
+			DEFAULT_TEST_SETTINGS
+		)
 		await handleRecordingStop(7)
 
 		expect(chromeMock.local.set).toHaveBeenCalledWith({ isRecording: false })
@@ -139,7 +155,10 @@ describe('orchestrator', () => {
 		// call, so START's initial frame and CHANGE's after frame are identical
 		// → length delta is 0 → below the 0.3% dedup threshold.
 		const chromeMock = mockChrome()
-		await handleRecordingStart({ type: 'RECORDING_START', tabId: 7 }, DEFAULT_TEST_SETTINGS)
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 7, windowId: 7 },
+			DEFAULT_TEST_SETTINGS
+		)
 
 		const result = await handleRecordingChange(
 			{ type: 'RECORDING_CHANGE', tabId: 7, payload: ctx },
@@ -165,7 +184,10 @@ describe('orchestrator', () => {
 			.mockResolvedValueOnce('data:image/jpeg;base64,BEFORE')
 			.mockResolvedValue('data:image/jpeg;base64,AFTERDIFFERENT')
 		// Note: no llmConfig set on store.
-		await handleRecordingStart({ type: 'RECORDING_START', tabId: 7 }, DEFAULT_TEST_SETTINGS)
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 7, windowId: 7 },
+			DEFAULT_TEST_SETTINGS
+		)
 
 		const result = await handleRecordingChange(
 			{ type: 'RECORDING_CHANGE', tabId: 7, payload: ctx },
@@ -193,7 +215,10 @@ describe('orchestrator', () => {
 			.mockResolvedValueOnce('data:image/jpeg;base64,BEFORE')
 			.mockResolvedValue('data:image/jpeg;base64,AFTERDIFFERENT')
 		chromeMock.store.llmConfig = { baseURL: 'https://api/v1', model: 'm' }
-		await handleRecordingStart({ type: 'RECORDING_START', tabId: 7 }, DEFAULT_TEST_SETTINGS)
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 7, windowId: 7 },
+			DEFAULT_TEST_SETTINGS
+		)
 
 		await handleRecordingChange(
 			{ type: 'RECORDING_CHANGE', tabId: 7, payload: ctx },
@@ -226,7 +251,10 @@ describe('orchestrator', () => {
 			.mockResolvedValueOnce('data:image/jpeg;base64,AFTERONE')
 			.mockResolvedValueOnce('data:image/jpeg;base64,AFTERTWO')
 		chromeMock.store.llmConfig = { baseURL: 'https://api/v1', model: 'm' }
-		await handleRecordingStart({ type: 'RECORDING_START', tabId: 7 }, DEFAULT_TEST_SETTINGS)
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 7, windowId: 7 },
+			DEFAULT_TEST_SETTINGS
+		)
 		const noThrottle = { ...DEFAULT_TEST_SETTINGS, recordingMinIntervalMs: 0 }
 
 		// Fire two CHANGEs back-to-back without awaiting between them.
@@ -248,5 +276,69 @@ describe('orchestrator', () => {
 			expect(texts).toContain('first')
 			expect(texts).toContain('second')
 		})
+	})
+
+	it('RECORDING_START pins windowId and CHANGE reuses it for captureVisibleTab (#1)', async () => {
+		// Multi-window divergence guard: captureActiveTab must call
+		// captureVisibleTab with the session.windowId stored at START time, NOT
+		// re-query chrome.tabs.query({currentWindow:true}) which would resolve to
+		// whatever window last had focus. The mock returns tab id 7 from query()
+		// in a different window (windowId 7), but the START message passes a
+		// distinct windowId (42) — we assert captureVisibleTab receives 42.
+		const chromeMock = mockChrome()
+		chromeMock.tabs.captureVisibleTab.mockClear()
+
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 7, windowId: 42 },
+			DEFAULT_TEST_SETTINGS
+		)
+
+		// START capture must use the explicitly-passed windowId, not the
+		// currentWindow-derived one.
+		expect(chromeMock.tabs.captureVisibleTab).toHaveBeenCalledWith(
+			42,
+			expect.objectContaining({ format: 'jpeg' })
+		)
+		expect(chromeMock.tabs.query).not.toHaveBeenCalled()
+
+		// Configure a non-duplicate AFTER frame and llmConfig so CHANGE reaches
+		// the capture step (it doesn't need to reach narrate for this assertion).
+		chromeMock.tabs.captureVisibleTab
+			.mockResolvedValueOnce('data:image/jpeg;base64,INITIAL')
+			.mockResolvedValue('data:image/jpeg;base64,AFTERDIFFERENT')
+		chromeMock.store.llmConfig = { baseURL: 'https://api/v1', model: 'm' }
+		chromeMock.tabs.captureVisibleTab.mockClear()
+
+		await handleRecordingChange(
+			{ type: 'RECORDING_CHANGE', tabId: 7, payload: ctx },
+			{ ...DEFAULT_TEST_SETTINGS, recordingMinIntervalMs: 0 }
+		)
+
+		// CHANGE must also pass the pinned windowId (42), never a fresh query.
+		expect(chromeMock.tabs.captureVisibleTab).toHaveBeenCalledWith(
+			42,
+			expect.objectContaining({ format: 'jpeg' })
+		)
+		expect(chromeMock.tabs.query).not.toHaveBeenCalled()
+	})
+
+	it('cleanupStaleRecordingSessions clears isRecording so SW eviction does not orphan the panel (#2)', async () => {
+		// Simulate the eviction scenario: a session is persisted and the
+		// isRecording flag is still true when the SW restarts. cleanup must clear
+		// BOTH the session keys and the flag — otherwise the content script keeps
+		// polling a dead session and the panel shows a stuck "Recording" banner.
+		const chromeMock = mockChrome()
+		await handleRecordingStart(
+			{ type: 'RECORDING_START', tabId: 9, windowId: 9 },
+			DEFAULT_TEST_SETTINGS
+		)
+		expect(chromeMock.store.isRecording).toBe(true)
+		expect(chromeMock.store.recordingSession_9).toBeDefined()
+
+		await cleanupStaleRecordingSessions()
+
+		expect(chromeMock.store.recordingSession_9).toBeUndefined()
+		expect(chromeMock.local.set).toHaveBeenCalledWith({ isRecording: false })
+		expect(chromeMock.store.isRecording).toBe(false)
 	})
 })

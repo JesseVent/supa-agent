@@ -2,8 +2,10 @@ import type { ChangeContext } from './types'
 
 /**
  * Selector used to exclude extension-injected elements from MutationObserver
- * results. Every extension DOM root (SimulatorMask, recording overlay, etc.)
- * MUST stamp this attribute so the watcher can cheaply ignore its own churn.
+ * results. Forward-compatible: no extension DOM (SimulatorMask, recording
+ * overlay, etc.) stamps this attribute yet, but the filter is in place so
+ * future extension UI roots can opt out of recording observation by setting
+ * `data-supa-agent-ignore="true"` on their root element.
  */
 const IGNORE_SELECTOR =
 	'[data-supa-agent-ignore="true"], #supa-agent-mask, #supa-agent-recording-overlay'
