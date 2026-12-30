@@ -35,12 +35,15 @@ Both the extension and the DevTool authenticate with the Supabase **Management A
 
 ```bash
 supabase functions deploy agent-trace-token --no-verify-jwt
-supabase secrets set AGENT_TRACE_JWT_SECRET="<project legacy JWT secret>"
 ```
 
-The secret is the project's **legacy JWT secret** (Dashboard → Project Settings → API → JWT Settings).
+That is all it needs. The first call creates one dedicated auth user, `agent-trace@<ref>.invalid`, and signs it in with the secret key the platform gives every function. If your project has a trigger on `auth.users`, it runs for this user too.
 
-> ⚠️ Projects that migrated to asymmetric JWT signing keys *and revoked the legacy secret* cannot verify HS256 tokens — the bridge then falls back to public-channel mode (unguessable hashed topic, no persistence).
+To avoid the extra user, sign tokens with the project's **legacy JWT secret** instead (Dashboard → Project Settings → API → JWT Settings). This stops working once that secret is revoked:
+
+```bash
+supabase secrets set AGENT_TRACE_JWT_SECRET="<project legacy JWT secret>"
+```
 
 ## Retention
 
