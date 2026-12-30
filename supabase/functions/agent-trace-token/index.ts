@@ -128,6 +128,15 @@ async function signInTraceUser(
 	if (!verified.ok) throw new Error(`Could not sign in the trace user (HTTP ${verified.status}).`)
 	const session = await verified.json()
 	if (session.user?.id !== userId) throw new Error('The trace user has an unexpected id.')
+
+	// End the session now. Realtime and PostgREST only check the token's signature, so it
+	// still works until it expires, but Auth refuses it. Otherwise a caller could set a
+	// password on this shared user and keep access after losing access to the project.
+	const ended = await fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1/logout?scope=local`, {
+		method: 'POST',
+		headers: { apikey: secretKey, Authorization: `Bearer ${session.access_token}` },
+	})
+	if (!ended.ok) throw new Error(`Could not end the trace session (HTTP ${ended.status}).`)
 	return {
 		token: session.access_token,
 		expiresAt: session.expires_at ?? Math.floor(Date.now() / 1000) + session.expires_in,
