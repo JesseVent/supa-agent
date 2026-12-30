@@ -15,11 +15,15 @@ import { SignJWT } from 'npm:jose@5'
 // that endpoint rejects OAuth tokens ("GET /v1/profile does not support oauth
 // access yet"), so the trust boundary is now project membership.
 //
-// Deploy with --no-verify-jwt (callers have no project JWT yet) and set
-//   AGENT_TRACE_JWT_SECRET = the project's legacy JWT secret.
-// Caveats:
-//   * projects that revoked the legacy secret after migrating to asymmetric
-//     signing keys cannot verify these HS256 tokens.
+// Deploy with --no-verify-jwt (callers have no project JWT yet).
+//
+// The token comes from one of two places:
+//   * default: a real session for one dedicated auth user, whose id is the trace
+//     identity. It needs only the secret key the platform provides, so it works
+//     with asymmetric signing keys. The first call creates the user.
+//   * AGENT_TRACE_JWT_SECRET set to the legacy JWT secret: an HS256 token signed
+//     here, with no auth user. Stops working once that secret is revoked.
+// Caveat:
 //   * self-hosted / local stacks must set AGENT_TRACE_PROJECT_REF explicitly
 //     (SUPABASE_URL only carries the ref on hosted *.supabase.co domains).
 
@@ -73,6 +77,63 @@ async function uuidV5(name: string, namespace: string): Promise<string> {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
+/** The secret key the platform gives every function; the legacy key on older stacks. */
+function getSecretKey(): string | null {
+	try {
+		const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
+		const key = keys.default ?? Object.values(keys)[0]
+		if (key) return key
+	} catch {
+		// fall through to the legacy key
+	}
+	return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? null
+}
+
+/** Signs in the trace user, creating it on first use. No email is sent. */
+async function signInTraceUser(
+	userId: string,
+	projectRef: string,
+	secretKey: string
+): Promise<{ token: string; expiresAt: number }> {
+	const auth = (path: string, body: unknown) =>
+		fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1${path}`, {
+			method: 'POST',
+			headers: {
+				apikey: secretKey,
+				// Only legacy keys are JWTs; new keys go in `apikey` alone.
+				...(secretKey.startsWith('eyJ') ? { Authorization: `Bearer ${secretKey}` } : {}),
+				'Content-Type': 'application/json',
+			},
+			body: JSON.stringify(body),
+		})
+	const email = `agent-trace@${projectRef}.invalid`
+
+	const created = await auth('/admin/users', {
+		id: userId,
+		email,
+		email_confirm: true,
+		user_metadata: { full_name: 'Agent trace (automated)' },
+	})
+	// 422 means the user is already there.
+	if (!created.ok && created.status !== 422) {
+		throw new Error(`Could not create the trace user (HTTP ${created.status}).`)
+	}
+	await created.body?.cancel()
+
+	const link = await auth('/admin/generate_link', { type: 'magiclink', email })
+	if (!link.ok) throw new Error(`Could not start the trace session (HTTP ${link.status}).`)
+	const { hashed_token } = await link.json()
+
+	const verified = await auth('/verify', { type: 'magiclink', token_hash: hashed_token })
+	if (!verified.ok) throw new Error(`Could not sign in the trace user (HTTP ${verified.status}).`)
+	const session = await verified.json()
+	if (session.user?.id !== userId) throw new Error('The trace user has an unexpected id.')
+	return {
+		token: session.access_token,
+		expiresAt: session.expires_at ?? Math.floor(Date.now() / 1000) + session.expires_in,
+	}
+}
+
 Deno.serve(async (req) => {
 	if (req.method === 'OPTIONS') {
 		return new Response('ok', { headers: corsHeaders })
@@ -89,12 +150,12 @@ Deno.serve(async (req) => {
 		})
 	}
 
-	const secret = Deno.env.get('AGENT_TRACE_JWT_SECRET')
-	if (!secret) {
+	const legacySecret = Deno.env.get('AGENT_TRACE_JWT_SECRET')
+	const secretKey = getSecretKey()
+	if (!legacySecret && !secretKey) {
 		return json(500, {
 			error: 'not_configured',
-			message:
-				'AGENT_TRACE_JWT_SECRET is not set. Run: supabase secrets set AGENT_TRACE_JWT_SECRET="<project legacy JWT secret>".',
+			message: 'No secret key is available. Set AGENT_TRACE_JWT_SECRET as a function secret.',
 		})
 	}
 
@@ -133,6 +194,18 @@ Deno.serve(async (req) => {
 
 	const userId = await uuidV5(projectRef, TRACE_UUID_NAMESPACE)
 
+	if (!legacySecret && secretKey) {
+		try {
+			const session = await signInTraceUser(userId, projectRef, secretKey)
+			return json(200, { ...session, userId })
+		} catch (error) {
+			return json(502, {
+				error: 'session_failed',
+				message: error instanceof Error ? error.message : 'Could not sign in the trace user.',
+			})
+		}
+	}
+
 	const expiresAt = Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS
 	const token = await new SignJWT({ role: 'authenticated', project_ref: projectRef })
 		.setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
@@ -141,7 +214,7 @@ Deno.serve(async (req) => {
 		.setIssuer('supa-agent-trace')
 		.setIssuedAt()
 		.setExpirationTime(expiresAt)
-		.sign(new TextEncoder().encode(secret))
+		.sign(new TextEncoder().encode(legacySecret))
 
 	return json(200, { token, expiresAt, userId })
 })
